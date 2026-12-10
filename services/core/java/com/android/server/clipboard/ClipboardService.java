@@ -1150,9 +1150,9 @@ public class ClipboardService extends SystemService {
         if (clipboard.primaryClip == null) {
             return;
         }
-        if (Settings.Secure.getInt(getContext().getContentResolver(),
+        if (Settings.Secure.getIntForUser(getContext().getContentResolver(),
                 Settings.Secure.CLIPBOARD_SHOW_ACCESS_NOTIFICATIONS,
-                (mShowAccessNotifications ? 1 : 0)) == 0) {
+                (mShowAccessNotifications ? 1 : 0), userId) == 0) {
             return;
         }
         // Don't notify if the app accessing the clipboard is the same as the current owner.
@@ -1194,11 +1194,11 @@ public class ClipboardService extends SystemService {
                             .getDrawable(R.drawable.ic_safety_protection);
                     toastToShow = Toast.makeCustomToastWithIcon(getContext(),
                             UiThread.get().getLooper(), message,
-                            Toast.LENGTH_SHORT, safetyProtectionIcon);
+                            Toast.LENGTH_LONG, safetyProtectionIcon);
                 } else {
                     toastToShow = Toast.makeText(
                             getContext(), UiThread.get().getLooper(), message,
-                            Toast.LENGTH_SHORT);
+                            Toast.LENGTH_LONG);
                 }
                 toastToShow.show();
             } catch (PackageManager.NameNotFoundException e) {

@@ -39,8 +39,11 @@ import static com.android.server.uri.UriGrantsManagerService.H.PERSIST_URI_GRANT
 import static org.xmlpull.v1.XmlPullParser.END_DOCUMENT;
 import static org.xmlpull.v1.XmlPullParser.START_TAG;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import android.annotation.NonNull;
 import android.annotation.Nullable;
+import android.annotation.RequiresPermission;
 import android.app.ActivityManager;
 import android.app.ActivityManagerInternal;
 import android.app.AppGlobals;
@@ -62,6 +65,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Message;
+import android.os.Process;
 import android.os.RemoteException;
 import android.os.SystemClock;
 import android.os.UserHandle;
@@ -111,6 +115,11 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
     // Maximum number of persisted Uri grants a package is allowed
     private static final int MAX_PERSISTED_URI_GRANTS = 512;
     private static final boolean ENABLE_DYNAMIC_PERMISSIONS = true;
+    // Maximum string attribute size that should be serialized to XML for URI
+    private static final int MAX_XML_STRING_ATTR_SIZE = 65_535;
+    // Maximum package name size
+    private static final int MAX_PACKAGE_NAME_SIZE = 255;
+
 
     private final Object mLock = new Object();
     private final H mH;
@@ -1304,6 +1313,46 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
         return false;
     }
 
+    /**
+     * Check if the targetPkg can be granted permission to access uri by
+     * the callingUid using the given modeFlags. See {@link #checkGrantUriPermissionUnlocked}.
+     *
+     * @param callingUid The uid of the grantor app that has permissions to the uri.
+     * @param targetPkg The package name of the granted app that needs permissions to the uri.
+     * @param uri The uri for which permissions should be granted.
+     * @param modeFlags The modes to grant. See {@link Intent#FLAG_GRANT_READ_URI_PERMISSION}, etc.
+     * @param userId The userId in which the uri is to be resolved.
+     * @return uid of the target or -1 if permission grant not required. Returns -1 if the caller
+     *  does not hold INTERACT_ACROSS_USERS_FULL
+     * @throws SecurityException if the grant is not allowed.
+     */
+    @Override
+    @RequiresPermission(android.Manifest.permission.INTERACT_ACROSS_USERS_FULL)
+    public int checkGrantUriPermission_ignoreNonSystem(int callingUid, String targetPkg, Uri uri,
+            int modeFlags, int userId) {
+        if (!isCallerIsSystemOrPrivileged()) {
+            return Process.INVALID_UID;
+        }
+        final long origId = Binder.clearCallingIdentity();
+        try {
+            return checkGrantUriPermissionUnlocked(callingUid, targetPkg, uri, modeFlags,
+                userId);
+        } finally {
+            Binder.restoreCallingIdentity(origId);
+        }
+    }
+
+    private boolean isCallerIsSystemOrPrivileged() {
+        final int uid = Binder.getCallingUid();
+        if (uid == Process.SYSTEM_UID || uid == Process.ROOT_UID) {
+            return true;
+        }
+        return ActivityManager.checkComponentPermission(
+            android.Manifest.permission.INTERACT_ACROSS_USERS_FULL,
+            uid, /* owningUid = */-1, /* exported = */ true)
+            == PackageManager.PERMISSION_GRANTED;
+    }
+
     @Override
     public ArrayList<UriPermission> providePersistentUriGrants() {
         final ArrayList<UriPermission> result = new ArrayList<>();
@@ -1354,6 +1403,14 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
         }
 
         FileOutputStream fos = null;
+        writeGrantedUriPermissionWithSnapshot(fos, startTime, persist);
+
+        mMetricsHelper.reportPersistentUriFlushed(persistentUriPermissionsCount);
+    }
+
+    @VisibleForTesting
+    void writeGrantedUriPermissionWithSnapshot(FileOutputStream fos, long startTime,
+            List<UriPermission.Snapshot> persist) {
         try {
             fos = mGrantFile.startWrite(startTime);
 
@@ -1361,6 +1418,25 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
             out.startDocument(null, true);
             out.startTag(null, TAG_URI_GRANTS);
             for (UriPermission.Snapshot perm : persist) {
+                // Do pre-validation then serialize
+                if (perm.uri == null || perm.sourcePkg == null || perm.targetPkg == null) {
+                    Slog.w(TAG, "Skipping grant with missing data");
+                    continue;
+                }
+                if (!stringSizeWithinBounds(perm.uri.toString(), MAX_XML_STRING_ATTR_SIZE)) {
+                    Slog.w(TAG, "Skipping grant: URI too long");
+                    continue;
+                }
+                if (!stringSizeWithinBounds(
+                        perm.sourcePkg,
+                        MAX_PACKAGE_NAME_SIZE)
+                        || !stringSizeWithinBounds(
+                        perm.targetPkg,
+                        MAX_PACKAGE_NAME_SIZE)) {
+                    Slog.w(TAG, "Skipping grant: Package name too long");
+                    continue;
+                }
+
                 out.startTag(null, TAG_URI_GRANT);
                 out.attributeInt(null, ATTR_SOURCE_USER_ID, perm.uri.sourceUserId);
                 out.attributeInt(null, ATTR_TARGET_USER_ID, perm.targetUserId);
@@ -1381,8 +1457,10 @@ public class UriGrantsManagerService extends IUriGrantsManager.Stub implements
                 mGrantFile.failWrite(fos);
             }
         }
+    }
 
-        mMetricsHelper.reportPersistentUriFlushed(persistentUriPermissionsCount);
+    private static boolean stringSizeWithinBounds(@NonNull String str, int maxByteSize) {
+        return str.getBytes(UTF_8).length <= maxByteSize;
     }
 
     final class H extends Handler {

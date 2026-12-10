@@ -88,7 +88,7 @@ public class ShortcutManagerTest2 extends BaseShortcutManagerTest {
         assertExpectException(
                 RuntimeException.class,
                 "id cannot be empty",
-                () -> new ShortcutInfo.Builder(getTestContext(), null));
+                () -> new ShortcutInfo.Builder(getTestContext(), (String) null));
 
         assertExpectException(
                 RuntimeException.class,
@@ -2175,6 +2175,8 @@ public class ShortcutManagerTest2 extends BaseShortcutManagerTest {
 
     public void testReportShortcutUsed() {
         mRunningUsers.put(USER_10, true);
+        mService.updateConfigurationLocked(
+                ShortcutService.ConfigConstants.KEY_SAVE_DELAY_MILLIS + "=1");
 
         runWithCaller(CALLING_PACKAGE_1, USER_10, () -> {
             reset(mMockUsageStatsManagerInternal);

@@ -68,4 +68,6 @@
     <string name="accessibility_dpad_left">Trỏ trái</string>
     <string name="accessibility_dpad_right">Trỏ phải</string>
     <string name="status_bar_firewall">Tường lửa</string>
+    <string name="screenshot_delete_label">Xóa</string>
+    <string name="screenshot_delete_description">Xóa ảnh chụp màn hình</string>
 </resources>

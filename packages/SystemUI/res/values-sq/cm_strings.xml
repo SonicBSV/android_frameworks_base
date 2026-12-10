@@ -22,12 +22,12 @@
     <string name="clock">Ora</string>
     <string name="global_action_restart_more">Rinisni\u2026</string>
     <string name="global_action_restart_system">Sistemi</string>
-    <string name="global_action_restart_recovery">Rimëkëmbje</string>
+    <string name="global_action_restart_recovery">Rikuperimi</string>
     <string name="global_action_restart_bootloader">Bootloader</string>
     <string name="global_action_restart_download">Shkarko</string>
     <string name="global_action_restart_fastboot">Fastboot</string>
     <string name="global_action_restart_progress">Duke u rindezur\u2026</string>
-    <string name="global_action_restart_recovery_progress">Duke u rindezur në metodën e rivendosjes\u2026</string>
+    <string name="global_action_restart_recovery_progress">Duke u rindezur në metodën e rikuperimit\u2026</string>
     <string name="global_action_restart_bootloader_progress">Duke u rindezur në metodën e Bootloader\u2026</string>
     <string name="global_action_restart_download_progress">Duke u rindezur në metodën e shkarkimit\u2026</string>
     <string name="global_action_restart_fastboot_progress">Duke u ndezur në modalitetin fastboot\u2026</string>
@@ -41,7 +41,7 @@
     <string name="quick_settings_aod_off_powersave_label">AOD fikur\nKursim baterie</string>
     <string name="quick_settings_caffeine_label">Kafeina</string>
     <string name="accessibility_quick_settings_caffeine_off">Kafeina fikur.</string>
-    <string name="accessibility_quick_settings_caffeine_on">Kafeina ndezur.</string>
+    <string name="accessibility_quick_settings_caffeine_on">Kafeina Ndezur.</string>
     <string name="quick_settings_heads_up_label">Heads up</string>
     <string name="accessibility_quick_settings_heads_up_off">Heads-up fikur.</string>
     <string name="accessibility_quick_settings_heads_up_on">Heads-up ndezur.</string>
@@ -68,4 +68,6 @@
     <string name="accessibility_dpad_left">Kursori majtas</string>
     <string name="accessibility_dpad_right">Kursori djathtas</string>
     <string name="status_bar_firewall">Muri i zjarrit</string>
+    <string name="screenshot_delete_label">Fshije</string>
+    <string name="screenshot_delete_description">Fshi pamjen e ekranit</string>
 </resources>

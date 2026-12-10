@@ -2561,7 +2561,12 @@ public final class NotificationPanelViewController implements Dumpable {
                 && !mKeyguardBypassController.getBypassEnabled()) {
             alpha *= mClockPositionResult.clockAlpha;
         }
-        mNotificationStackScrollLayoutController.setAlpha(alpha > 0.84f ? alpha : 0f);
+        if (mQsController.isExpandImmediate()
+                && !mQsController.getFullyExpanded()) {
+            alpha = 0f;
+        }
+        mNotificationStackScrollLayoutController.setAlpha(
+                alpha > 0.84f ? alpha : 0f);
     }
 
     private float getFadeoutAlpha() {
@@ -4686,7 +4691,10 @@ public final class NotificationPanelViewController implements Dumpable {
             switch (key) {
                 case DOUBLE_TAP_SLEEP_GESTURE:
                     mDoubleTapToSleepEnabled =
-                            TunerService.parseIntegerSwitch(newValue, true);
+                            TunerService.parseIntegerSwitch(newValue,
+                                    mResources.getBoolean(
+                                            org.lineageos.platform.internal.R.bool.
+                                                    config_dt2sGestureEnabledByDefault));
                     break;
                 case DOUBLE_TAP_SLEEP_LOCKSCREEN:
                     mIsLockscreenDoubleTapEnabled =
@@ -4760,7 +4768,7 @@ public final class NotificationPanelViewController implements Dumpable {
         mDisplayTopInset = combinedInsets.top;
         mDisplayRightInset = combinedInsets.right;
         mDisplayLeftInset = combinedInsets.left;
-        mQsController.setDisplayInsets(mDisplayRightInset, mDisplayLeftInset);
+        mQsController.setDisplayInsets(mDisplayLeftInset, mDisplayRightInset);
 
         mNavigationBarBottomHeight = insets.getStableInsetBottom();
         updateMaxHeadsUpTranslation();

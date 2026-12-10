@@ -27,6 +27,7 @@ import android.app.ActivityManagerInternal;
 import android.app.AppGlobals;
 import android.app.IUidObserver;
 import android.app.IUriGrantsManager;
+import android.app.Person;
 import android.app.UriGrantsManager;
 import android.app.role.OnRoleHoldersChangedListener;
 import android.app.role.RoleManager;
@@ -34,6 +35,7 @@ import android.app.usage.UsageStatsManagerInternal;
 import android.appwidget.AppWidgetProviderInfo;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
+import android.content.ContentProvider;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -75,6 +77,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.LocaleList;
 import android.os.Looper;
+import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
 import android.os.PersistableBundle;
 import android.os.Process;
@@ -284,6 +287,9 @@ public class ShortcutService extends IShortcutService.Stub {
     private static final int SYSTEM_APP_MASK =
             ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
 
+    private static final int MAX_SHORTCUT_TOTAL_SIZE_BYTES = 32 * 1024;
+    private static final int MAX_TRIMMED_PERSONS = 20;
+
     final Context mContext;
 
     private final Object mLock = new Object();
@@ -364,7 +370,7 @@ public class ShortcutService extends IShortcutService.Stub {
     private CompressFormat mIconPersistFormat;
     private int mIconPersistQuality;
 
-    private int mSaveDelayMillis;
+    int mSaveDelayMillis;
 
     private final IPackageManager mIPackageManager;
     private final PackageManagerInternal mPackageManagerInternal;
@@ -1729,6 +1735,10 @@ public class ShortcutService extends IShortcutService.Stub {
             android.util.EventLog.writeEvent(0x534e4554, "109824443", -1, "");
             throw new SecurityException("Shortcut package name mismatch");
         }
+        final int callingUid = injectBinderCallingUid();
+        if (UserHandle.getUserId(callingUid) != si.getUserId()) {
+            throw new SecurityException("User-ID in shortcut doesn't match the caller");
+        }
     }
 
     private void verifyShortcutInfoPackages(
@@ -1736,6 +1746,35 @@ public class ShortcutService extends IShortcutService.Stub {
         final int size = list.size();
         for (int i = 0; i < size; i++) {
             verifyShortcutInfoPackage(callerPackage, list.get(i));
+        }
+    }
+
+    private void sanitizeShortcutSizes(List<ShortcutInfo> list) {
+        final int size = list.size();
+        final Parcel p = Parcel.obtain();
+        try {
+            // Iterate backwards to safely remove items from the list.
+            for (int i = size - 1; i >= 0; i--) {
+                ShortcutInfo si = list.get(i);
+                if (si == null) {
+                    list.remove(i);
+                    continue;
+                }
+                ShortcutInfo result = sanitizeShortcutSize(si, p);
+
+                if (result == null) {
+                    // Drop the shortcut if it cannot be trimmed under the limit.
+                    list.remove(i);
+                    Slog.w(TAG, "ShortcutInfo for ID '" + si.getId()
+                            + "'" + (si.getActivity() != null ? " for activity " + si.getActivity() : "")
+                            + " is too large. Dropping it.");
+                } else if (result != si) {
+                    // Replace with the trimmed version.
+                    list.set(i, result);
+                }
+            }
+        } finally {
+            p.recycle();
         }
     }
 
@@ -1914,9 +1953,30 @@ public class ShortcutService extends IShortcutService.Stub {
         }
         if (shortcut.getIcon() != null) {
             ShortcutInfo.validateIcon(shortcut.getIcon());
+            validateIconURI(shortcut);
         }
 
         shortcut.replaceFlags(shortcut.getFlags() & ShortcutInfo.FLAG_LONG_LIVED);
+    }
+
+    // Validates the calling process has permission to access shortcut icon's image uri
+    private void validateIconURI(@NonNull final ShortcutInfo si) {
+        final int callingUid = injectBinderCallingUid();
+        final Icon icon = si.getIcon();
+        if (icon == null) {
+            // There's no icon in this shortcut, nothing to validate here.
+            return;
+        }
+        int iconType = icon.getType();
+        if (iconType != Icon.TYPE_URI && iconType != Icon.TYPE_URI_ADAPTIVE_BITMAP) {
+            // The icon is not URI-based, nothing to validate.
+            return;
+        }
+        final Uri uri = icon.getUri();
+        mUriGrantsManagerInternal.checkGrantUriPermission(callingUid, si.getPackage(),
+                ContentProvider.getUriWithoutUserId(uri),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                ContentProvider.getUserIdFromUri(uri, UserHandle.getUserId(callingUid)));
     }
 
     private void fixUpIncomingShortcutInfo(@NonNull ShortcutInfo shortcut, boolean forUpdate) {
@@ -1952,11 +2012,111 @@ public class ShortcutService extends IShortcutService.Stub {
         }
     }
 
+    /**
+     * Sanitizes a ShortcutInfo object before persistence.
+     * Sanitizes that the parcelled size of a {@link ShortcutInfo} does not exceed the maximum
+     * allowed size.
+     *
+     * @param si the shortcut to sanitize.
+     * @return the sanitized shortcut (may be trimmed).
+     */
+    private ShortcutInfo sanitizeShortcutSize(ShortcutInfo si) {
+        if (si == null) {
+            return null;
+        }
+        final Parcel p = Parcel.obtain();
+        try {
+            ShortcutInfo result = sanitizeShortcutSize(si, p);
+            if (result == null) {
+                Slog.w(TAG, "Shortcut ID=" + si.getId()
+                        + " size is " + p.dataSize() + " B, which exceeds the limit of "
+                        + MAX_SHORTCUT_TOTAL_SIZE_BYTES + " B and could not be trimmed. Dropping it.");
+            }
+            return result;
+        } finally {
+            p.recycle();
+        }
+    }
+
+    /**
+     * Sanitizes the parcelled size of a {@link ShortcutInfo} does not exceed the maximum allowed
+     * size.
+     *
+     * @param si the shortcut to sanitize.
+     * @param parcel the parcel to use for sanitization.
+     */
+    private boolean isWithinMaxSize(ShortcutInfo si, Parcel parcel) {
+        parcel.setDataSize(0);
+        si.writeToParcel(parcel, 0);
+        return parcel.dataSize() <= MAX_SHORTCUT_TOTAL_SIZE_BYTES;
+    }
+
+    private ShortcutInfo sanitizeShortcutSize(ShortcutInfo si, Parcel parcel) {
+        if (si == null) {
+            return null;
+        }
+        if (isWithinMaxSize(si, parcel)) {
+            return si; // Already valid.
+        }
+        ShortcutInfo trimmed = tryTrimShortcut(si, parcel);
+
+        if (isWithinMaxSize(trimmed, parcel)) {
+            return trimmed;
+        }
+        return null;
+    }
+
     private List<ShortcutInfo> setReturnedByServer(List<ShortcutInfo> shortcuts) {
         for (int i = shortcuts.size() - 1; i >= 0; i--) {
             shortcuts.get(i).setReturnedByServer();
         }
         return shortcuts;
+    }
+
+    /**
+     * Attempts to trim the shortcut to fit within the maximum allowed size.
+     *
+     * @param si the shortcut to trim.
+     * @return the trimmed shortcut, or null if the shortcut could not be trimmed.
+     */
+    private ShortcutInfo tryTrimShortcut(ShortcutInfo si, Parcel parcel) {
+        ShortcutInfo current = si;
+
+        // 1. Trim Persons array to MAX_TRIMMED_PERSONS, to get the size down.
+        Person[] persons = current.getPersons();
+        if (persons != null && persons.length > MAX_TRIMMED_PERSONS) {
+            current = new ShortcutInfo(current);
+            current.setPersons(Arrays.copyOf(persons, MAX_TRIMMED_PERSONS));
+
+            // Check if this trim was enough.
+            if (isWithinMaxSize(current, parcel)) return current;
+        }
+
+        // 2. Trim Extras (Clear PersistableBundle).
+        // If still too large, or if Persons wasn't the issue, clear Extras.
+        PersistableBundle extras = current.getExtras();
+        if (extras != null && !extras.isEmpty()) {
+            current = new ShortcutInfo(current);
+            current.setExtras(new PersistableBundle());
+
+            // Check if this trim was enough.
+            if (isWithinMaxSize(current, parcel)) return current;
+        }
+
+        // 3. Remove all persons.
+        // If still too large, try removing persons entirely.
+        // Use current.getPersons() because it might have been trimmed in step 1.
+        Person[] currentPersons = current.getPersons();
+        if (currentPersons != null && currentPersons.length > 0) {
+            current = new ShortcutInfo(current);
+            current.setPersons(null);
+
+            // Check if this trim was enough.
+            if (isWithinMaxSize(current, parcel)) return current;
+        }
+
+        // Return the trimmed version (caller will check if it's still too large).
+        return current;
     }
 
     // === APIs ===
@@ -1971,6 +2131,7 @@ public class ShortcutService extends IShortcutService.Stub {
         final List<ShortcutInfo> newShortcuts =
                 (List<ShortcutInfo>) shortcutInfoList.getList();
         verifyShortcutInfoPackages(packageName, newShortcuts);
+        sanitizeShortcutSizes(newShortcuts);
         final int size = newShortcuts.size();
 
         List<ShortcutInfo> changedShortcuts = null;
@@ -2041,6 +2202,7 @@ public class ShortcutService extends IShortcutService.Stub {
         final List<ShortcutInfo> newShortcuts =
                 (List<ShortcutInfo>) shortcutInfoList.getList();
         verifyShortcutInfoPackages(packageName, newShortcuts);
+        sanitizeShortcutSizes(newShortcuts);
         final int size = newShortcuts.size();
 
         final List<ShortcutInfo> changedShortcuts = new ArrayList<>(1);
@@ -2141,6 +2303,7 @@ public class ShortcutService extends IShortcutService.Stub {
         final List<ShortcutInfo> newShortcuts =
                 (List<ShortcutInfo>) shortcutInfoList.getList();
         verifyShortcutInfoPackages(packageName, newShortcuts);
+        sanitizeShortcutSizes(newShortcuts);
         final int size = newShortcuts.size();
 
         List<ShortcutInfo> changedShortcuts = null;
@@ -2198,6 +2361,10 @@ public class ShortcutService extends IShortcutService.Stub {
             @UserIdInt int userId) {
         verifyCaller(packageName, userId);
         verifyShortcutInfoPackage(packageName, shortcut);
+        shortcut = sanitizeShortcutSize(shortcut);
+        if (shortcut == null) {
+            return;
+        }
 
         List<ShortcutInfo> changedShortcuts = new ArrayList<>();
         List<ShortcutInfo> removedShortcuts = null;
@@ -2243,7 +2410,7 @@ public class ShortcutService extends IShortcutService.Stub {
 
         packageShortcutsChanged(ps, changedShortcuts, removedShortcuts);
 
-        reportShortcutUsedInternal(packageName, shortcut.getId(), userId);
+        ps.reportShortcutUsed(mUsageStatsManagerInternal, shortcut.getId());
 
         verifyStates();
     }
@@ -2650,25 +2817,17 @@ public class ShortcutService extends IShortcutService.Stub {
             Slog.d(TAG, String.format("reportShortcutUsed: Shortcut %s package %s used on user %d",
                     shortcutId, packageName, userId));
         }
+        final ShortcutPackage ps;
         synchronized (mLock) {
             throwIfUserLockedL(userId);
-            final ShortcutPackage ps = getPackageShortcutsForPublisherLocked(packageName, userId);
+            ps = getPackageShortcutsForPublisherLocked(packageName, userId);
             if (ps.findShortcutById(shortcutId) == null) {
                 Log.w(TAG, String.format("reportShortcutUsed: package %s doesn't have shortcut %s",
                         packageName, shortcutId));
                 return;
             }
         }
-        reportShortcutUsedInternal(packageName, shortcutId, userId);
-    }
-
-    private void reportShortcutUsedInternal(String packageName, String shortcutId, int userId) {
-        final long token = injectClearCallingIdentity();
-        try {
-            mUsageStatsManagerInternal.reportShortcutUsage(packageName, shortcutId, userId);
-        } finally {
-            injectRestoreCallingIdentity(token);
-        }
+        ps.reportShortcutUsed(mUsageStatsManagerInternal, shortcutId);
     }
 
     @Override
@@ -3581,8 +3740,8 @@ public class ShortcutService extends IShortcutService.Stub {
 
             // Otherwise check persisted shortcuts
             getShortcutInfoAsync(launcherUserId, packageName, shortcutId, userId, si -> {
-                cb.complete(getShortcutIconUriInternal(launcherUserId, launcherPackage,
-                        packageName, si, userId));
+                cb.complete(si == null ? null : getShortcutIconUriInternal(launcherUserId,
+                        launcherPackage, packageName, si, userId));
             });
         }
 
