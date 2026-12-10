@@ -250,8 +250,6 @@ class ActivityStartInterceptor {
             // in the correct format.
             return true;
         }
-            return true;
-        }
 
         final SparseArray<ActivityInterceptorCallback> callbacks =
                 mService.getActivityInterceptorCallbacks();
