@@ -52,8 +52,7 @@ class QQSGestureListener @Inject constructor(
             when (key) {
                 DOUBLE_TAP_SLEEP_GESTURE ->
                     doubleTapToSleepEnabled = TunerService.parseIntegerSwitch(value,
-                            resources.getBoolean(org.lineageos.platform.internal.R.bool.
-                                    config_dt2sGestureEnabledByDefault))
+                            true)
             }
         }
         tunerService.addTunable(tunable, DOUBLE_TAP_SLEEP_GESTURE)

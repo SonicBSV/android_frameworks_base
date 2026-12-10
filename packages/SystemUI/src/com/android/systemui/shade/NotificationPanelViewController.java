@@ -4692,9 +4692,7 @@ public final class NotificationPanelViewController implements Dumpable {
                 case DOUBLE_TAP_SLEEP_GESTURE:
                     mDoubleTapToSleepEnabled =
                             TunerService.parseIntegerSwitch(newValue,
-                                    mResources.getBoolean(
-                                            org.lineageos.platform.internal.R.bool.
-                                                    config_dt2sGestureEnabledByDefault));
+                                    true);
                     break;
                 case DOUBLE_TAP_SLEEP_LOCKSCREEN:
                     mIsLockscreenDoubleTapEnabled =

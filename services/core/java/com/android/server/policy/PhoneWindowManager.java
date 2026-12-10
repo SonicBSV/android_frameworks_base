@@ -1588,18 +1588,15 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         }
     }
 
-    private void backLongPress() {
-        if (hasLongPressOnBackBehavior()) {
-            mBackKeyHandled = true;
+    private void backLongPress(KeyEvent event) {
+        mBackKeyHandled = true;
 
-            long now = SystemClock.uptimeMillis();
-            KeyEvent event = new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
-                    KEYCODE_BACK, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
-                    KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD);
-
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, false,
-                    "Back - Long Press");
-            performKeyAction(mBackLongPressAction, event);
+        switch (mLongPressOnBackBehavior) {
+            case LONG_PRESS_BACK_NOTHING:
+                break;
+            case LONG_PRESS_BACK_GO_TO_VOICE_ASSIST:
+                launchVoiceAssist(false /* allowDuringSetup */);
+                break;
         }
     }
 
@@ -2110,63 +2107,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         mContext.sendBroadcast(intent, android.Manifest.permission.STATUS_BAR_SERVICE);
     }
 
-    private void triggerVirtualKeypress(final int keyCode) {
-        InputManager im = InputManager.getInstance();
-        long now = SystemClock.uptimeMillis();
-        final KeyEvent downEvent = new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
-                keyCode, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0,
-                KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD);
-        final KeyEvent upEvent = KeyEvent.changeAction(downEvent, KeyEvent.ACTION_UP);
-
-        im.injectInputEvent(downEvent, InputManager.INJECT_INPUT_EVENT_MODE_ASYNC);
-        im.injectInputEvent(upEvent, InputManager.INJECT_INPUT_EVENT_MODE_ASYNC);
-    }
-
-    private void performKeyAction(Action action, KeyEvent event) {
-        // By default, pass INVOCATION_TYPE_UNKNOWN to launch assistant.
-        performKeyAction(action, event, AssistUtils.INVOCATION_TYPE_UNKNOWN);
-    }
-
-    private void performKeyAction(Action action, KeyEvent event, int assistInvocationType) {
-        switch (action) {
-            case NOTHING:
-                break;
-            case MENU:
-                triggerVirtualKeypress(KeyEvent.KEYCODE_MENU);
-                break;
-            case APP_SWITCH:
-                toggleRecentApps();
-                break;
-            case SEARCH:
-                launchAssistAction(null, event.getDeviceId(), event.getEventTime(),
-                       assistInvocationType);
-                break;
-            case VOICE_SEARCH:
-                launchVoiceAssistWithWakeLock();
-                break;
-            case IN_APP_SEARCH:
-                triggerVirtualKeypress(KeyEvent.KEYCODE_SEARCH);
-                break;
-            case LAUNCH_CAMERA:
-                launchCameraAction();
-                break;
-            case SLEEP:
-                mPowerManager.goToSleep(SystemClock.uptimeMillis());
-                break;
-            case LAST_APP:
-                ActionUtils.switchToLastApp(mContext, mCurrentUserId);
-                break;
-            case SPLIT_SCREEN:
-                toggleSplitScreen();
-                break;
-            case KILL_APP:
-                ActionUtils.killForegroundApp(mContext, mCurrentUserId);
-                break;
-            default:
-                break;
-        }
-    }
-
     /** A handler to handle home keys per display */
     private class DisplayHomeButtonHandler {
 
@@ -2276,21 +2216,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                     preloadRecentApps();
                 }
             } else if (longPress) {
-                if (!keyguardOn && !mHomeConsumed &&
-                        mHomeLongPressAction != Action.NOTHING) {
-                    if (mHomeLongPressAction != Action.APP_SWITCH) {
-                        cancelPreloadRecentApps();
-                    }
-                    mHomePressed = true;
-                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, false,
-                            "Home - Long Press");
-                    // If long press home will launch assistant,
-                    // it should pass this right invocation type.
-                    performKeyAction(mHomeLongPressAction, event,
-                            AssistUtils.INVOCATION_TYPE_HOME_BUTTON_LONG_PRESS);
-                    if (mHomeLongPressAction != Action.SLEEP) {
-                        mHomeConsumed = true;
-                    }
+                if (!keyguardOn) {
+                    // Post to main thread to avoid blocking input pipeline.
+                    mHandler.post(() -> handleLongPressOnHome(event));//.getDeviceId()));
                 }
             }
             return -1;
